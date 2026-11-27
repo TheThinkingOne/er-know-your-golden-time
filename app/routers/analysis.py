@@ -60,3 +60,19 @@ async def analyze_rank_games(
             status_code=500,
             detail=f"랭크 전적 조회 중 오류가 발생했습니다: {str(e)}"
         )
+
+
+@router.get("/rank/current-patch")
+async def analyze_current_patch_rank(
+    nickname: str
+):
+    try:
+        return await analysis_service.collect_current_patch_rank_games(
+            nickname
+        )
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )

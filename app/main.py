@@ -2,7 +2,12 @@ from fastapi import FastAPI
 
 from app.routers.analysis import router as analysis_router
 
+from app.routers.admin import (
+    router as admin_router
+)
+
 from fastapi.middleware.cors import CORSMiddleware
+
 
 
 app = FastAPI(
@@ -25,6 +30,9 @@ app.add_middleware(
 
 
 app.include_router(analysis_router)
+
+# 관리자계정 라우터
+app.include_router(admin_router)
 
 
 @app.get("/")

@@ -38,8 +38,74 @@ ALLOWED_ASSET_ROOTS = {
 
 class AdminAssetService:
 
-    def __init__(self):
-        self.blob_client = AsyncBlobClient()
+    async def upload_image(
+        self,
+        asset_path: str,
+        file: UploadFile
+    ) -> dict:
+
+        content_type = file.content_type
+
+        if content_type not in ALLOWED_CONTENT_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="PNG, JPG, WEBP 이미지만 업로드할 수 있습니다."
+            )
+
+        file_bytes = await file.read(
+            MAX_IMAGE_SIZE + 1
+        )
+
+        if len(file_bytes) > MAX_IMAGE_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="이미지는 4MB 이하만 업로드할 수 있습니다."
+            )
+
+        if len(file_bytes) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="빈 파일은 업로드할 수 없습니다."
+            )
+
+        extension = ALLOWED_CONTENT_TYPES[
+            content_type
+        ]
+
+        blob_path = self._build_blob_path(
+            asset_path=asset_path,
+            extension=extension
+        )
+
+        try:
+            # 실제 업로드할 때만 Blob Client 생성
+            blob_client = AsyncBlobClient()
+
+            blob = await blob_client.put(
+                blob_path,
+                file_bytes,
+                access="public",
+                content_type=content_type,
+                overwrite=True,
+                cache_control_max_age=60,
+            )
+
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=(
+                    "Vercel Blob 이미지 업로드에 "
+                    f"실패했습니다: {str(e)}"
+                )
+            )
+
+        return {
+            "assetPath": blob_path,
+            "url": blob.url,
+            "downloadUrl": blob.download_url,
+            "contentType": blob.content_type,
+            "pathname": blob.pathname,
+        }
 
 
     def _build_blob_path(

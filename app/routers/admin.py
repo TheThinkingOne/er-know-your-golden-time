@@ -1,8 +1,15 @@
 from fastapi import (
     APIRouter,
     Depends,
+    File,
+    Form,
     HTTPException,
+    UploadFile,
     status,
+)
+
+from app.services.admin_asset_service import (
+    admin_asset_service,
 )
 
 from pydantic import BaseModel
@@ -78,4 +85,26 @@ async def get_admin_me(
     return {
         "authenticated": True,
         "admin": admin,
+    }
+
+## 파일 업로드 관련(경로, 이미지 형식 등)
+@router.post("/assets/upload")
+async def upload_admin_asset(
+    asset_path: str = Form(...),
+    file: UploadFile = File(...),
+
+    admin: dict = Depends(
+        get_current_admin
+    ),
+):
+
+    result = await admin_asset_service.upload_image(
+        asset_path=asset_path,
+        file=file,
+    )
+
+    return {
+        "message": "이미지 업로드가 완료되었습니다.",
+        "uploadedBy": admin["username"],
+        "asset": result,
     }

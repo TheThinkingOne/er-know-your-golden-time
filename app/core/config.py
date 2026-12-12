@@ -3,6 +3,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Vercel 로컬 환경변수
+load_dotenv(".env.local")
+
+# 기존 프로젝트 환경변수
+load_dotenv()
+
 class Settings:
 
     # ER API

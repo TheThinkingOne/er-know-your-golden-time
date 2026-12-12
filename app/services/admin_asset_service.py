@@ -6,11 +6,10 @@ from fastapi import (
     status,
 )
 
-from vercel.blob import AsyncBlobClient
+from vercel import blob
 
 
-# Vercel Function의 server upload 제한이 4.5MB이므로
-# 우리 관리자 이미지는 4MB 이하로 제한
+# 관리자 이미지 최대 4MB
 MAX_IMAGE_SIZE = 4 * 1024 * 1024
 
 
@@ -21,7 +20,6 @@ ALLOWED_CONTENT_TYPES = {
 }
 
 
-# 현재 우리 프로젝트 assets 폴더 구조
 ALLOWED_ASSET_ROOTS = {
     "characters",
     "craftitems",
@@ -38,85 +36,12 @@ ALLOWED_ASSET_ROOTS = {
 
 class AdminAssetService:
 
-    async def upload_image(
-        self,
-        asset_path: str,
-        file: UploadFile
-    ) -> dict:
-
-        content_type = file.content_type
-
-        if content_type not in ALLOWED_CONTENT_TYPES:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="PNG, JPG, WEBP 이미지만 업로드할 수 있습니다."
-            )
-
-        file_bytes = await file.read(
-            MAX_IMAGE_SIZE + 1
-        )
-
-        if len(file_bytes) > MAX_IMAGE_SIZE:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="이미지는 4MB 이하만 업로드할 수 있습니다."
-            )
-
-        if len(file_bytes) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="빈 파일은 업로드할 수 없습니다."
-            )
-
-        extension = ALLOWED_CONTENT_TYPES[
-            content_type
-        ]
-
-        blob_path = self._build_blob_path(
-            asset_path=asset_path,
-            extension=extension
-        )
-
-        try:
-            # 실제 업로드할 때만 Blob Client 생성
-            blob_client = AsyncBlobClient()
-
-            blob = await blob_client.put(
-                blob_path,
-                file_bytes,
-                access="public",
-                content_type=content_type,
-                overwrite=True,
-                cache_control_max_age=60,
-            )
-
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    "Vercel Blob 이미지 업로드에 "
-                    f"실패했습니다: {str(e)}"
-                )
-            )
-
-        return {
-            "assetPath": blob_path,
-            "url": blob.url,
-            "downloadUrl": blob.download_url,
-            "contentType": blob.content_type,
-            "pathname": blob.pathname,
-        }
-
-
     def _build_blob_path(
         self,
         asset_path: str,
         extension: str
     ) -> str:
         """
-        관리자에게 전달받은 이미지 경로를 검증하고
-        Blob 저장 경로로 변환합니다.
-
         예:
         characters/19_blair/mini.png
 
@@ -134,17 +59,16 @@ class AdminAssetService:
 
         path = PurePosixPath(normalized)
 
-        # ../ 등을 이용한 이상한 경로 차단
-        if ".." in path.parts:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="잘못된 이미지 경로입니다."
-            )
-
         if not path.parts:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="이미지 경로가 비어 있습니다."
+            )
+
+        if ".." in path.parts:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="잘못된 이미지 경로입니다."
             )
 
         root_folder = path.parts[0]
@@ -153,12 +77,13 @@ class AdminAssetService:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"허용되지 않은 이미지 분류입니다: "
+                    "허용되지 않은 이미지 분류입니다: "
                     f"{root_folder}"
                 )
             )
 
-        # 실제 업로드된 MIME에 맞춰 확장자를 통일
+        # 입력 확장자를 제거하고
+        # 실제 MIME 타입의 확장자로 통일
         path_without_suffix = path.with_suffix("")
 
         return (
@@ -167,7 +92,6 @@ class AdminAssetService:
             f"{extension}"
         )
 
-
     async def upload_image(
         self,
         asset_path: str,
@@ -175,6 +99,10 @@ class AdminAssetService:
     ) -> dict:
 
         content_type = file.content_type
+
+        # -------------------------
+        # 1. 파일 형식 확인
+        # -------------------------
 
         if content_type not in ALLOWED_CONTENT_TYPES:
             raise HTTPException(
@@ -185,7 +113,10 @@ class AdminAssetService:
                 )
             )
 
-        # MAX + 1까지 읽어서 초과 여부 검사
+        # -------------------------
+        # 2. 파일 읽기 / 크기 검사
+        # -------------------------
+
         file_bytes = await file.read(
             MAX_IMAGE_SIZE + 1
         )
@@ -193,7 +124,10 @@ class AdminAssetService:
         if len(file_bytes) > MAX_IMAGE_SIZE:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="이미지는 4MB 이하만 업로드할 수 있습니다."
+                detail=(
+                    "이미지는 4MB 이하만 "
+                    "업로드할 수 있습니다."
+                )
             )
 
         if len(file_bytes) == 0:
@@ -206,14 +140,22 @@ class AdminAssetService:
             content_type
         ]
 
+        # -------------------------
+        # 3. Blob 저장 경로 생성
+        # -------------------------
+
         blob_path = self._build_blob_path(
             asset_path=asset_path,
             extension=extension
         )
 
+        # -------------------------
+        # 4. Vercel Blob 업로드
+        # -------------------------
+
         try:
 
-            blob = await self.blob_client.put(
+            uploaded = await blob.put_blob(
                 blob_path,
                 file_bytes,
 
@@ -221,11 +163,10 @@ class AdminAssetService:
 
                 content_type=content_type,
 
-                # 같은 asset path 업로드 시 교체
-                overwrite=True,
+                # 동일 pathname이면 교체 허용
+                allow_overwrite=True,
 
-                # 관리자 교체 이미지가
-                # 너무 오래 캐싱되지 않도록
+                # 이미지 교체 후 캐시가 너무 오래 남지 않도록
                 cache_control_max_age=60,
             )
 
@@ -239,12 +180,26 @@ class AdminAssetService:
                 )
             )
 
+        # -------------------------
+        # 5. 업로드 결과 반환
+        # -------------------------
+
         return {
             "assetPath": blob_path,
-            "url": blob.url,
-            "downloadUrl": blob.download_url,
-            "contentType": blob.content_type,
-            "pathname": blob.pathname,
+
+            "url": uploaded.url,
+
+            "downloadUrl":
+                uploaded.download_url,
+
+            "pathname":
+                uploaded.pathname,
+
+            "contentType":
+                uploaded.content_type,
+
+            "sizeBytes":
+                len(file_bytes),
         }
 
 
